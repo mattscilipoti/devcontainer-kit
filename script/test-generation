@@ -86,6 +86,33 @@ def generate_case(scratch, index, names, versions, browser_tests=False, lighthou
         subprocess.run(["bash", "-n", str(path)], check=True)
 
 
+def check_update_is_repeatable(scratch):
+    """A fresh project is current; drift in a kit-owned file is reported, repaired once, then stays current."""
+    project = scratch / "update-check"
+    update = str(KIT / "script" / "update-devcontainer")
+
+    def run(command, *arguments):
+        return subprocess.run([sys.executable, command, "--project-dir", str(project), *arguments],
+                              text=True, capture_output=True)
+
+    created = run(str(GENERATOR_PATH), "--stacks", "rails,web", "--name", "update-check")
+    if created.returncode != 0:
+        raise AssertionError(created.stderr)
+    if run(update).returncode != 0:
+        raise AssertionError("A freshly generated project must need no update")
+    link_script = project / ".devcontainer" / "link-shared-ai-config.sh"
+    link_script.write_text(link_script.read_text() + "# drift\n")
+    (project / ".devcontainer" / "devcontainer.json").write_text("{}\n")  # project-owned: must survive
+    if run(update).returncode != 1 or "# drift" not in link_script.read_text():
+        raise AssertionError("Drift must be reported without writing")
+    if run(update, "--apply").returncode != 0 or "# drift" in link_script.read_text():
+        raise AssertionError("--apply must repair kit-owned files")
+    if (project / ".devcontainer" / "devcontainer.json").read_text() != "{}\n":
+        raise AssertionError("An update must never rewrite project-owned files")
+    if run(update, "--apply").returncode != 0:
+        raise AssertionError("A second --apply must change nothing")
+
+
 def main():
     versions = GENERATOR.lookup_versions(lighthouse=True)
     stack_names = sorted(path.stem for path in (KIT / "stacks").glob("*.json"))
@@ -109,6 +136,7 @@ def main():
             browser_tests=True,
             lighthouse=True,
         )
+        check_update_is_repeatable(scratch)
         result = subprocess.run(
             [sys.executable, str(GENERATOR_PATH), "--project-dir", str(scratch / "invalid"),
              "--stacks", "go", "--lighthouse"],
@@ -120,7 +148,7 @@ def main():
 
     print(
         f"Validated {len(combinations)} stack combinations and "
-        "Lighthouse with web and Rails browser-tests."
+        "Lighthouse with web and Rails browser-tests; update-devcontainer is repeatable."
     )
 
 

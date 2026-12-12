@@ -17,6 +17,21 @@ KIT = pathlib.Path(__file__).resolve().parent.parent
 # packages (Ubuntu's chromium is a snap stub that does not work in containers).
 DEFAULT_BASE = "debian:stable-slim"
 
+# Generated files fall into two kinds, which script/update-devcontainer relies on.
+# Kit-owned files are verbatim copies of templates/, so refreshing them is safe and
+# repeatable. Everything else is the project's own once generated (it gets
+# customized), so an update only compares it. kit.json and versions.json are
+# records, not templates: never compared or rewritten by an update.
+KIT_OWNED_FILES = (
+    ".devcontainer/create-host-claude-folders.sh",
+    ".devcontainer/link-shared-ai-config.sh",
+    ".devcontainer/check-versions.sh",
+    ".devcontainer/claude-config-README.md",
+    ".github/workflows/scheduled-checks.yml",
+    ".github/workflows/lighthouse-sandbox-review.yml",
+)
+RECORD_FILES = (".devcontainer/kit.json", ".devcontainer/versions.json")
+
 def load_stacks(names):
     stacks, seen = {}, []
     def add(name):
@@ -147,6 +162,22 @@ def dependabot(merged):
                   "    schedule:", "      interval: weekly", "    open-pull-requests-limit: 10"]
     return "\n".join(lines) + "\n"
 
+def kit_settings(args, stack_names):
+    return {"name": args.name, "stacks": list(stack_names), "node": args.node,
+            "database": args.database, "browser_tests": args.browser_tests,
+            "lighthouse": args.lighthouse, "docker_in_docker": args.docker_in_docker}
+
+def add_devcontainer_rules(project, dry_run=False):
+    """Append the devcontainer rules to AGENTS.md unless present. True if it changed."""
+    agents = project / "AGENTS.md"
+    snippet = (KIT / "templates" / "agents-devcontainer-rules.md").read_text()
+    if "## Devcontainer rules" in (agents.read_text() if agents.exists() else ""):
+        return False
+    if not dry_run:
+        with agents.open("a") as handle:
+            handle.write(("\n" if agents.exists() else "# Rules for AI assistants\n\n") + snippet)
+    return True
+
 def planned_files(args, merged, values, stack_names):
     pinned = {k: v for k, v in values.items() if k in ("ruby", "go", "rails", "node") and
               (k in ("node",) and "web" in stack_names or k in ("ruby", "rails", "go") and k in stack_names or k == "ruby" and "rails" in stack_names)}
@@ -157,6 +188,9 @@ def planned_files(args, merged, values, stack_names):
         ".devcontainer/Dockerfile": dockerfile(merged),
         ".devcontainer/check-dependencies.sh": check_dependencies(merged),
         ".devcontainer/versions.json": json.dumps(pinned, indent=2) + "\n",
+        # The settings this project was generated with, so script/update-devcontainer
+        # can rebuild the same reference later without being told them again.
+        ".devcontainer/kit.json": json.dumps(kit_settings(args, stack_names), indent=2) + "\n",
         ".github/dependabot.yml": dependabot(merged),
     }
     for name in ("create-host-claude-folders.sh", "link-shared-ai-config.sh", "check-versions.sh"):
@@ -208,12 +242,8 @@ def main():
             target.write_text(content)
             if relative.endswith(".sh"):
                 target.chmod(0o755)
-    agents = project / "AGENTS.md"
-    snippet = (KIT / "templates" / "agents-devcontainer-rules.md").read_text()
-    if not args.dry_run and "## Devcontainer rules" not in (agents.read_text() if agents.exists() else ""):
-        with agents.open("a") as handle:
-            handle.write(("\n" if agents.exists() else "# Rules for AI assistants\n\n") + snippet)
-        print("updated AGENTS.md")
+    if add_devcontainer_rules(project, args.dry_run):
+        print("would update AGENTS.md" if args.dry_run else "updated AGENTS.md")
     print("\nNext: review the files, then rebuild the devcontainer, wait for it, and run "
           ".devcontainer/check-dependencies.sh.")
 

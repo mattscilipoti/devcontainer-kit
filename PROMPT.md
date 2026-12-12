@@ -106,6 +106,10 @@ gh api -X PUT repos/<owner>/<repo>/automated-security-fixes
 
 ## 9. Moving an older project
 
+If the project already has a `.devcontainer/`, do not run the generator over it.
+Run `script/update-devcontainer --project-dir <project>` (report only) and show the
+owner what it finds; `--apply` refreshes only the kit-owned files, after approval.
+
 If a project already keeps Claude state in a Docker volume or loses it on rebuild,
 use `prompts/move-claude-config-to-host-bind-mount.md`; the generated files
 already contain the bind mount, so only the data copy applies.

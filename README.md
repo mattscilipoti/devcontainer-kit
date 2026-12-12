@@ -83,11 +83,30 @@ files, credentials, and network. With `--lighthouse`, a quarterly GitHub
 Actions workflow opens a review issue if one is not already open, so the project
 can revisit this workaround. It runs without AI after the workflow is pushed.
 
+## Update an existing project
+
+```bash
+script/update-devcontainer --project-dir ~/develop/myapp            # report only
+script/update-devcontainer --project-dir ~/develop/myapp --apply    # refresh kit-owned files
+```
+
+Safe to repeat. The generator records its options in `.devcontainer/kit.json`, and
+the update rebuilds a fresh reference from them. Files that are verbatim copies of
+`templates/` (the Claude and shared-config scripts, `check-versions.sh`, the
+scheduled workflows) are **kit-owned**: `--apply` rewrites them after showing the
+diff. Everything else (`devcontainer.json`, `Dockerfile`, `check-dependencies.sh`,
+`dependabot.yml`) is **project-owned**: it is only compared, never written, so a
+person or AI merges what applies (`--show-project-diffs` prints the diffs). A
+project made before `kit.json` existed passes its original options once, for
+example `--stacks go,web --name myapp --apply`. The exit status is 1 while kit-owned
+files are out of date. After a change to a script in `.devcontainer/`, rebuild and
+run `check-dependencies.sh`.
+
 ## Validate generation
 
 Run `script/test-generation` to generate every non-empty stack combination in a
 temporary folder and check generated JSON and shell syntax. It also checks
-Rails browser-tests with Lighthouse and SQLite. The script looks up current
+Rails browser-tests with Lighthouse and SQLite, and that `update-devcontainer` is repeatable. The script looks up current
 versions, so it needs network access.
 
 ## Why the choices
@@ -145,6 +164,6 @@ Code security), or with `gh`: see PROMPT.md step 8.
 README.md  PROMPT.md
 stacks/       one JSON fragment per stack
 templates/    files copied into every project (Claude mount scripts, checks, workflow)
-script/       new-devcontainer, latest-versions
+script/       new-devcontainer, update-devcontainer, install-shared, latest-versions, test-generation
 prompts/      one-off prompts (convert an older project: Claude volume, shared AI config)
 ```

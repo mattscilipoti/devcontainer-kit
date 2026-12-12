@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Bring a generated devcontainer up to date with the kit. Safe to run repeatedly.
+
+    script/update-devcontainer --project-dir ~/develop/foo            # report only
+    script/update-devcontainer --project-dir ~/develop/foo --apply    # refresh kit-owned files
+
+It rebuilds a fresh reference in memory from the settings in
+.devcontainer/kit.json (written by new-devcontainer), then:
+
+  * kit-owned files (verbatim template copies, see KIT_OWNED_FILES in
+    new-devcontainer): shows what differs; --apply rewrites them.
+  * project-owned files (devcontainer.json, Dockerfile, ...): only compared, never
+    written, because projects customize them. The reference has the newest
+    versions, so version differences show up there too. A person or an AI merges
+    what applies; --show-project-diffs prints the diffs.
+  * AGENTS.md: --apply adds the devcontainer rules if they are missing.
+
+A project generated before kit.json existed has none: pass the same options you
+would give new-devcontainer (--stacks ... --name ...) and --apply records them.
+Any option you pass overrides kit.json. Exit status is 1 while kit-owned files
+need an update, so a script can notice. Python standard library only.
+"""
+import argparse, difflib, importlib.util, json, pathlib, sys
+from importlib.machinery import SourceFileLoader
+
+sys.dont_write_bytecode = True
+KIT = pathlib.Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_loader(
+    "new_devcontainer", SourceFileLoader("new_devcontainer", str(KIT / "script" / "new-devcontainer")))
+GENERATOR = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(GENERATOR)
+
+
+def options_from_record(record):
+    """Turn a kit.json record back into new-devcontainer command-line options."""
+    options = ["--stacks", ",".join(record["stacks"]), "--name", record["name"],
+               "--node", record.get("node", "lts"), "--database", record.get("database", "sqlite")]
+    for flag, key in (("--browser-tests", "browser_tests"), ("--lighthouse", "lighthouse"),
+                      ("--docker-in-docker", "docker_in_docker")):
+        if record.get(key):
+            options.append(flag)
+    return options
+
+
+def unified_diff(relative, current, reference):
+    return "".join(difflib.unified_diff(
+        current.splitlines(keepends=True), reference.splitlines(keepends=True),
+        fromfile=f"project/{relative}", tofile=f"kit reference/{relative}"))
+
+
+def main():
+    own = argparse.ArgumentParser(add_help=False)
+    own.add_argument("--project-dir", required=True)
+    own.add_argument("--apply", action="store_true", help="write kit-owned files (default: report only)")
+    own.add_argument("--show-project-diffs", action="store_true")
+    own.add_argument("-h", "--help", action="store_true")
+    known, rest = own.parse_known_args()
+    if known.help:
+        print(__doc__)
+        return 0
+
+    project = pathlib.Path(known.project_dir).expanduser().resolve()
+    if not project.is_dir():
+        sys.exit(f"{project} is not a folder.")
+    record_path = project / ".devcontainer" / "kit.json"
+    recorded = record_path.exists()
+    options = options_from_record(json.loads(record_path.read_text())) if recorded else []
+    if not recorded and "--stacks" not in rest:
+        sys.exit(f"No {record_path.relative_to(project)} in this project. Pass the options it was "
+                 "generated with, for example --stacks go,web --name <name> (see new-devcontainer "
+                 "--help); with --apply they are recorded for next time.")
+
+    # Later options win in argparse, so what the caller passes overrides kit.json.
+    parser = GENERATOR.build_parser()
+    args = parser.parse_args(["--project-dir", str(project)] + options + rest)
+    args.name = (args.name or project.name).replace(",", "-").replace(" ", "-")
+    stacks, names = GENERATOR.load_stacks([s.strip() for s in args.stacks.split(",") if s.strip()])
+    if args.lighthouse and "web" not in names:
+        parser.error("--lighthouse requires the web stack")
+    merged, values = GENERATOR.compose(stacks, args, GENERATOR.lookup_versions(args.lighthouse))
+    reference = GENERATOR.planned_files(args, merged, values, names)
+
+    pending, written = [], []
+    print("Kit-owned files (refreshed by --apply):")
+    for relative in GENERATOR.KIT_OWNED_FILES:
+        if relative not in reference:
+            continue  # for example the Lighthouse workflow when Lighthouse is not chosen
+        target = project / relative
+        current = target.read_text() if target.exists() else None
+        if current == reference[relative]:
+            print(f"  current   {relative}")
+            continue
+        pending.append(relative)
+        print(f"  {'missing ' if current is None else 'differs '}  {relative}")
+        if current is not None:
+            print("".join("      " + line for line in
+                          unified_diff(relative, current, reference[relative]).splitlines(keepends=True)))
+        if known.apply:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(reference[relative])
+            if relative.endswith(".sh"):
+                target.chmod(0o755)
+            written.append(relative)
+
+    print("\nProject-owned files (compared only, never written):")
+    for relative in reference:
+        if relative in GENERATOR.KIT_OWNED_FILES or relative in GENERATOR.RECORD_FILES:
+            continue
+        target = project / relative
+        if not target.exists():
+            print(f"  missing   {relative}")
+        elif target.read_text() == reference[relative]:
+            print(f"  same      {relative}")
+        else:
+            diff = unified_diff(relative, target.read_text(), reference[relative])
+            print(f"  differs   {relative}  ({sum(1 for l in diff.splitlines() if l[:1] in '+-' and l[:3] not in ('+++', '---'))} changed lines)")
+            if known.show_project_diffs:
+                print("".join("      " + line for line in diff.splitlines(keepends=True)))
+
+    rules_missing = GENERATOR.add_devcontainer_rules(project, dry_run=not known.apply)
+    print("\nAGENTS.md devcontainer rules: " +
+          ("added" if rules_missing and known.apply else "missing (--apply adds them)" if rules_missing else "present"))
+
+    if known.apply and not recorded:
+        record_path.write_text(reference[".devcontainer/kit.json"])
+        print(f"Recorded these options in {record_path.relative_to(project)}.")
+
+    if written:
+        print("\nUpdated " + str(len(written)) + " kit-owned file(s). Review with git diff; commit only when "
+              "the owner says to. If a script in .devcontainer/ changed, rebuild the devcontainer, wait, then "
+              "run .devcontainer/check-dependencies.sh.")
+    elif pending:
+        print("\nRun again with --apply to refresh the kit-owned files above (review the diffs first).")
+    else:
+        print("\nKit-owned files are current.")
+    return 1 if pending and not known.apply else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
