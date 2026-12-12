@@ -37,6 +37,8 @@ def options_from_record(record):
     """Turn a kit.json record back into new-devcontainer command-line options."""
     options = ["--stacks", ",".join(record["stacks"]), "--name", record["name"],
                "--node", record.get("node", "lts"), "--database", record.get("database", "sqlite")]
+    if "github_cli" in record:  # older records have none: leave it to auto-detection
+        options += ["--github-cli", record["github_cli"]]
     for flag, key in (("--browser-tests", "browser_tests"), ("--lighthouse", "lighthouse"),
                       ("--docker-in-docker", "docker_in_docker")):
         if record.get(key):
@@ -79,6 +81,7 @@ def main():
     stacks, names = GENERATOR.load_stacks([s.strip() for s in args.stacks.split(",") if s.strip()])
     if args.lighthouse and "web" not in names:
         parser.error("--lighthouse requires the web stack")
+    GENERATOR.resolve_github_cli(args, project)
     merged, values = GENERATOR.compose(stacks, args, GENERATOR.lookup_versions(args.lighthouse))
     reference = GENERATOR.planned_files(args, merged, values, names)
 

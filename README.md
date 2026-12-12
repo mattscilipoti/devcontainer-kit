@@ -61,7 +61,8 @@ stack, add `stacks/<name>.json` (copy the nearest one) and a row above.
 ```bash
 script/new-devcontainer --project-dir ~/develop/myapp --stacks rails,web \
     [--name myapp] [--node lts|latest|24] [--database sqlite|postgres] \
-    [--browser-tests] [--lighthouse] [--docker-in-docker] [--dry-run]
+    [--browser-tests] [--lighthouse] [--docker-in-docker] \
+    [--github-cli auto|yes|no] [--dry-run]
 ```
 
 It looks up the latest releases (`script/latest-versions`: endoflife.date,
@@ -82,6 +83,11 @@ Chromium's sandbox for that run; the browser can access the container's mounted
 files, credentials, and network. With `--lighthouse`, a quarterly GitHub
 Actions workflow opens a review issue if one is not already open, so the project
 can revisit this workaround. It runs without AI after the workflow is pushed.
+
+The `gh` CLI is added as a standard Feature when a git remote of the project is on
+github.com (`--github-cli auto`, the default); use `yes` or `no` to override, for
+example for an SSH alias the check cannot see. It installs `gh` but does not sign
+it in.
 
 ## Update an existing project
 

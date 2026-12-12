@@ -179,6 +179,61 @@ def check_base_image_step(scratch):
             raise AssertionError(f"Base image step '{name}' expected {expected}: {result} {env_file.read_text()!r}")
 
 
+def check_github_cli_detection(scratch):
+    """gh is added when a git remote is on github.com (or asked for), and not otherwise."""
+    def repo(name, *remotes):
+        path = scratch / name
+        path.mkdir()
+        subprocess.run(["git", "init", "-q", str(path)], check=True)
+        for index, url in enumerate(remotes):
+            subprocess.run(["git", "-C", str(path), "remote", "add", f"r{index}", url], check=True)
+        return path
+
+    forms = {
+        "ssh": ("git@github.com:me/app.git", True),
+        "https": ("https://github.com/me/app.git", True),
+        "ssh url": ("ssh://git@github.com/me/app.git", True),
+        "github and heroku": ("https://git.heroku.com/app.git", False),  # the second remote below adds github
+        "gitlab": ("git@gitlab.com:me/app.git", False),
+        "lookalike host": ("https://notgithub.com/me/app.git", False),
+        "lookalike path": ("https://example.com/github.com/me/app.git", False),
+    }
+    for name, (url, expected) in forms.items():
+        found = GENERATOR.has_github_remote(repo("remote-" + name.replace(" ", "-"), url))
+        if found != expected:
+            raise AssertionError(f"Remote '{name}' ({url}): expected {expected}, got {found}")
+    if not GENERATOR.has_github_remote(repo("remote-two", "https://git.heroku.com/app.git", "git@github.com:me/app.git")):
+        raise AssertionError("Any github.com remote must count, not only the first")
+    if GENERATOR.has_github_remote(scratch / "not-a-repo-yet"):
+        raise AssertionError("A folder that is not a git repository has no GitHub remote")
+
+    def generate(project, *extra):
+        result = subprocess.run([sys.executable, str(GENERATOR_PATH), "--project-dir", str(project),
+                                 "--stacks", "go", "--name", "gh-check", *extra], text=True, capture_output=True)
+        if result.returncode != 0:
+            raise AssertionError(result.stderr)
+        config = json.loads((project / ".devcontainer" / "devcontainer.json").read_text())
+        checks = (project / ".devcontainer" / "check-dependencies.sh").read_text()
+        record = json.loads((project / ".devcontainer" / "kit.json").read_text())
+        return "ghcr.io/devcontainers/features/github-cli:1" in config["features"], "gh --version" in checks, record["github_cli"]
+
+    github = repo("gen-github", "git@github.com:me/app.git")
+    for arguments, project, expected in (
+        ((), github, (True, True, "yes")),                         # auto, GitHub remote
+        ((), repo("gen-none"), (False, False, "no")),              # auto, no remote
+        (("--github-cli", "yes"), repo("gen-forced"), (True, True, "yes")),
+        (("--github-cli", "no"), repo("gen-off", "git@github.com:me/app.git"), (False, False, "no")),
+    ):
+        if generate(project, *arguments) != expected:
+            raise AssertionError(f"--github-cli {arguments} in {project.name}: expected {expected}")
+
+    # An update rebuilds the same answer from kit.json (no remote lookup needed once recorded).
+    update = subprocess.run([sys.executable, str(KIT / "script" / "update-devcontainer"), "--project-dir", str(github)],
+                            text=True, capture_output=True)
+    if update.returncode != 0 or "differs   .devcontainer/devcontainer.json" in update.stdout:
+        raise AssertionError("A project's own GitHub CLI choice must match its update reference: " + update.stdout)
+
+
 def main():
     versions = GENERATOR.lookup_versions(lighthouse=True)
     stack_names = sorted(path.stem for path in (KIT / "stacks").glob("*.json"))
@@ -204,6 +259,7 @@ def main():
         )
         check_update_is_repeatable(scratch)
         check_base_image_step(scratch)
+        check_github_cli_detection(scratch)
         result = subprocess.run(
             [sys.executable, str(GENERATOR_PATH), "--project-dir", str(scratch / "invalid"),
              "--stacks", "go", "--lighthouse"],
@@ -215,7 +271,7 @@ def main():
 
     print(
         f"Validated {len(combinations)} stack combinations and "
-        "Lighthouse with web and Rails browser-tests; update-devcontainer is repeatable; the base-image scan step handles image-only and Dockerfile projects."
+        "Lighthouse with web and Rails browser-tests; update-devcontainer is repeatable; the base-image scan step handles image-only and Dockerfile projects; gh follows GitHub remotes."
     )
 
 

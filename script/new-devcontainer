@@ -3,14 +3,14 @@
 
     script/new-devcontainer --project-dir ~/develop/foo --stacks go,ruby,rails \
         [--name foo] [--node lts|latest|<major>] [--database sqlite|postgres] \
-        [--browser-tests] [--lighthouse] [--docker-in-docker] [--dry-run]
+        [--browser-tests] [--lighthouse] [--docker-in-docker] [--github-cli auto|yes|no] [--dry-run]
 
 Stacks are small JSON fragments in stacks/ that compose: apt packages, Dev
 Container Features, extensions, ports, and post-create steps are merged, and the
 stack with the highest base_image priority (Ruby) supplies the image. Versions
 are looked up fresh by script/latest-versions. python3 standard library only.
 """
-import argparse, json, os, pathlib, subprocess, sys
+import argparse, json, os, pathlib, re, subprocess, sys
 
 KIT = pathlib.Path(__file__).resolve().parent.parent
 # Debian everywhere, on purpose: smaller and steadier than Ubuntu, and real Debian
@@ -87,6 +87,8 @@ def compose(stacks, args, versions):
                 parts.append(answers[chosen[option]])
     if args.docker_in_docker:
         parts.append({"features": {"ghcr.io/devcontainers/features/docker-in-docker:2": {"moby": False}}})
+    if args.github_cli == "yes":  # "auto" is resolved to yes or no first, by resolve_github_cli
+        parts.append({"features": {"ghcr.io/devcontainers/features/github-cli:1": {}}, "checks": ["gh --version"]})
 
     merged = {"apt": set(), "features": {}, "extensions": [], "ports": [], "on_create": {}, "post_create": {},
               "checks": [], "dockerfile": [], "dependabot": []}
@@ -166,10 +168,31 @@ def dependabot(merged):
                   "    schedule:", "      interval: weekly", "    open-pull-requests-limit: 10"]
     return "\n".join(lines) + "\n"
 
+def has_github_remote(project):
+    """True if the project's git repository has a remote on github.com (https, ssh or git@ form)."""
+    try:
+        out = subprocess.run(["git", "-C", str(project), "remote", "-v"], text=True,
+                             capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return False  # not a git repository yet, or git is missing
+    return any(remote_host(line.split()[1]) == "github.com" for line in out.splitlines() if len(line.split()) > 1)
+
+def remote_host(url):
+    """The host of a git remote URL: scheme://[user@]host[:port]/path or [user@]host:path."""
+    match = (re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)", url)
+             or re.match(r"^(?:[^@/:]*@)?([^/:]+):", url))
+    return match.group(1).lower() if match else ""
+
+def resolve_github_cli(args, project):
+    """Turn --github-cli auto into yes or no from the project's git remotes."""
+    if args.github_cli == "auto":
+        args.github_cli = "yes" if has_github_remote(project) else "no"
+
 def kit_settings(args, stack_names):
     return {"name": args.name, "stacks": list(stack_names), "node": args.node,
             "database": args.database, "browser_tests": args.browser_tests,
-            "lighthouse": args.lighthouse, "docker_in_docker": args.docker_in_docker}
+            "lighthouse": args.lighthouse, "docker_in_docker": args.docker_in_docker,
+            "github_cli": args.github_cli}
 
 def add_devcontainer_rules(project, dry_run=False):
     """Append the devcontainer rules to AGENTS.md unless present. True if it changed."""
@@ -218,6 +241,8 @@ def build_parser():
     parser.add_argument("--browser-tests", action="store_true")
     parser.add_argument("--lighthouse", action="store_true", help="add Lighthouse and Chromium for the web stack")
     parser.add_argument("--docker-in-docker", action="store_true")
+    parser.add_argument("--github-cli", choices=["auto", "yes", "no"], default="auto",
+                        help="add the gh CLI; auto = yes when a git remote is on github.com")
     parser.add_argument("--force", action="store_true", help="overwrite existing files")
     parser.add_argument("--dry-run", action="store_true")
     return parser
@@ -231,6 +256,7 @@ def main():
     stacks, names = load_stacks([s.strip() for s in args.stacks.split(",") if s.strip()])
     if args.lighthouse and "web" not in names:
         parser.error("--lighthouse requires the web stack")
+    resolve_github_cli(args, project)
     versions = lookup_versions(args.lighthouse)
     merged, values = compose(stacks, args, versions)
     files = planned_files(args, merged, values, names)

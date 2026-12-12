@@ -20,6 +20,46 @@ plan; answer its questions and approve changes before it proceeds. After a
 devcontainer change, rebuild when asked. The copied handoff is temporary unless
 the project needs to keep it.
 
+## Update: 2026-12-11
+
+- **Shared AI config.** The kit's `shared/` folder (rules in `AGENTS.md`, plus
+  `skills/`, `commands/`, `agents/`) is the versioned source of truth.
+  `script/install-shared` copies it to `~/.ai-shared/` on the host, which every
+  devcontainer mounts read-only at `~/.ai-shared`; `link-shared-ai-config.sh`
+  links it into Claude Code (`CLAUDE.md`, `AGENTS.md`, `skills`, `commands`,
+  `agents`) and Codex (`~/.codex/AGENTS.md`, `~/.agents/skills`). The old host path
+  `~/.claude-devcontainers/shared` is kept as a symlink. Per-project Claude state
+  stays in `~/.claude-devcontainers/<project>/`.
+- **Checked:** Docker follows the symlinked bind source; the mount is read-only; the
+  shared `CLAUDE.md` imports `AGENTS.md`, and that import only resolves when
+  `AGENTS.md` is linked beside `CLAUDE.md`. In on_board_with_matt a rule from the
+  shared file was quoted after that link existed, and
+  `prompts/migrate-to-ai-shared.md` ran there successfully. **Not checked in a real
+  container:** discovery of skills, commands and agents, and the Codex links.
+- **`script/update-devcontainer`** brings a generated project up to date and is safe
+  to repeat. Verbatim template copies are kit-owned and rewritten by `--apply` after
+  showing the diff (a local edit to one is lost); `devcontainer.json`, `Dockerfile`,
+  `dependabot.yml` and others are project-owned and only compared. `kit.json`
+  (generation options), `versions.json` and a starter `check-dependencies.sh` are
+  created when missing and never rewritten. A project from before `kit.json` passes
+  its original options once. `script/test-generation` covers its repeatability.
+- **deliverd** (`~/develop/clients/GreatEnough/deliverd`, branch `devkit`) was
+  migrated: rebuilt, dependency check and tests passed, committed, not pushed. It
+  uses an `image` (`golang:latest`) with no Dockerfile, which the scheduled
+  workflow's base-image step did not handle; the kit now reads the `"image"` line
+  first. The weekly workflow has not yet run on GitHub for this project, and the
+  Trivy action was not exercised for an image-only project.
+- **GitHub CLI.** `--github-cli auto|yes|no` (default `auto`) adds the standard
+  `github-cli` Feature and a `gh --version` check when a git remote is on
+  github.com; the choice is recorded in `kit.json`. This is detection only: it does
+  not sign `gh` in. About 17 of the 27 local projects with a devcontainer have a
+  GitHub remote and 16 of them have no `gh` yet; none has been changed, since each
+  needs its `devcontainer.json` edited and a rebuild.
+- **Open:** push the kit and deliverd (ask first; the push starts deliverd's weekly
+  workflow); put the owner's real rules in `shared/AGENTS.md` (three placeholders
+  now); add the first real skill (the local-first sync skill); migrate the other
+  projects with `update-devcontainer`, one at a time.
+
 ## Update: 2026-11-24
 
 - The owner chose to leave this kit without its own devcontainer for now, so it
@@ -122,7 +162,9 @@ converts older projects.
 ## What exists
 
 `README.md` (humans), `PROMPT.md` (the AI's steps), `stacks/*.json`,
-`templates/`, `script/new-devcontainer`, `script/latest-versions`, `prompts/`.
+`templates/`, `shared/` (personal AI rules and skills), `script/new-devcontainer`,
+`script/update-devcontainer`, `script/install-shared`, `script/latest-versions`,
+`script/test-generation`, `prompts/`.
 
 ## Validation status
 
@@ -205,7 +247,11 @@ clone or an owner-provided copy.
    tests, CI, and scheduled checks. Ask the owner to confirm the project's stack,
    database, runtime version constraints, browser tests, and Docker needs.
    Preserve existing work and do not assume Rails, Node, or a particular database.
-2. Generate a reference in a new scratch directory, never over the project.
+2. Run `"<kit-dir>/script/update-devcontainer" --project-dir "<project>"` with the
+   confirmed `--stacks` and `--name` for a report of what is out of date. It writes
+   nothing without `--apply`, which rewrites only kit-owned files.
+   Then, to read the whole reference, generate it in a new scratch directory, never
+   over the project.
    Before showing or running a command, replace every placeholder with the
    confirmed project's actual values. Include only the optional flags that apply;
    see the cloned kit's `README.md` for supported options and defaults:
