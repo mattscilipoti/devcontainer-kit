@@ -141,6 +141,44 @@ def check_update_is_repeatable(scratch):
         raise AssertionError("An existing versions.json must never be rewritten")
 
 
+def check_base_image_step(scratch):
+    """The weekly scan's base-image step, run as GitHub runs it, on the shapes real projects have."""
+    workflow = (KIT / "templates" / "scheduled-checks.yml").read_text()
+    marker = "      - name: Scan the base image\n        run: |\n"
+    body = workflow.split(marker, 1)[1].split("\n      - ", 1)[0]
+    step = "\n".join(line[10:] for line in body.splitlines()) + "\n"
+    dockerfile = "FROM ruby:3.4-slim\nRUN true\n"
+    cases = [
+        # (name, devcontainer.json, Dockerfile, expected BASE_IMAGE or None for an error)
+        ("image only, comments, trailing comma",
+         '{\n  // base image\n  "name": "x",\n  "image": "golang:latest", // newest\n  "remoteUser": "vscode",\n}\n',
+         None, "golang:latest"),
+        ("image indented with tabs", '{\n\t"image": "node:24",\n}\n', None, "node:24"),
+        ("build and Dockerfile", '{\n  "build": {"dockerfile": "Dockerfile"}\n}\n', dockerfile, "ruby:3.4-slim"),
+        ("neither", '{\n  "name": "x"\n}\n', None, None),
+        ("commented-out image is ignored", '{\n  // "image": "old:tag"\n  "image": "new:tag"\n}\n', None, "new:tag"),
+        ("only a commented-out image falls back", '{\n  // "image": "old:tag"\n}\n', dockerfile, "ruby:3.4-slim"),
+        ("image wins over a stale Dockerfile", '{\n  "image": "ruby:3.3"\n}\n', dockerfile, "ruby:3.3"),
+        ("nested image key after the top-level one",
+         '{\n  "image": "top:1",\n  "features": {"x": {\n    "image": "nested:2"\n  }}\n}\n', None, "top:1"),
+    ]
+    for index, (name, config, docker, expected) in enumerate(cases):
+        project = scratch / f"base-image-{index}"
+        (project / ".devcontainer").mkdir(parents=True)
+        (project / ".devcontainer" / "devcontainer.json").write_text(config)
+        if docker:
+            (project / ".devcontainer" / "Dockerfile").write_text(docker)
+        env_file = project / "github.env"
+        env_file.write_text("")
+        result = subprocess.run(["bash", "-e", "-c", step], cwd=project, text=True, capture_output=True,
+                                env={"PATH": "/usr/bin:/bin", "GITHUB_ENV": str(env_file)})
+        if expected is None:
+            if result.returncode != 1 or "no base image found" not in result.stderr or env_file.read_text():
+                raise AssertionError(f"Base image step '{name}' must fail clearly: {result}")
+        elif result.returncode != 0 or env_file.read_text() != f"BASE_IMAGE={expected}\n":
+            raise AssertionError(f"Base image step '{name}' expected {expected}: {result} {env_file.read_text()!r}")
+
+
 def main():
     versions = GENERATOR.lookup_versions(lighthouse=True)
     stack_names = sorted(path.stem for path in (KIT / "stacks").glob("*.json"))
@@ -165,6 +203,7 @@ def main():
             lighthouse=True,
         )
         check_update_is_repeatable(scratch)
+        check_base_image_step(scratch)
         result = subprocess.run(
             [sys.executable, str(GENERATOR_PATH), "--project-dir", str(scratch / "invalid"),
              "--stacks", "go", "--lighthouse"],
@@ -176,7 +215,7 @@ def main():
 
     print(
         f"Validated {len(combinations)} stack combinations and "
-        "Lighthouse with web and Rails browser-tests; update-devcontainer is repeatable."
+        "Lighthouse with web and Rails browser-tests; update-devcontainer is repeatable; the base-image scan step handles image-only and Dockerfile projects."
     )
 
 
