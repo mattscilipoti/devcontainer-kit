@@ -13,6 +13,7 @@ It rebuilds a fresh reference in memory from the settings in
     written, because projects customize them. The reference has the newest
     versions, so version differences show up there too. A person or an AI merges
     what applies; --show-project-diffs prints the diffs.
+  * kit.json and versions.json: created when missing, never rewritten.
   * AGENTS.md: --apply adds the devcontainer rules if they are missing.
 
 A project generated before kit.json existed has none: pass the same options you
@@ -121,18 +122,32 @@ def main():
     print("\nAGENTS.md devcontainer rules: " +
           ("added" if rules_missing and known.apply else "missing (--apply adds them)" if rules_missing else "present"))
 
-    if known.apply and not recorded:
-        record_path.write_text(reference[".devcontainer/kit.json"])
-        print(f"Recorded these options in {record_path.relative_to(project)}.")
+    # Records are written only when missing, never rewritten: versions.json holds the
+    # project's own pins and holds. A missing one would make check-versions.sh fail.
+    print("\nRecords (created when missing, never rewritten):")
+    for relative in GENERATOR.RECORD_FILES:
+        target = project / relative
+        if target.exists():
+            print(f"  present   {relative}")
+            continue
+        pending.append(relative)
+        if known.apply:
+            target.write_text(reference[relative])
+            written.append(relative)
+            print(f"  created   {relative}")
+            if relative.endswith("versions.json"):
+                print("            These pins are the newest releases. Check they match what the project runs.")
+        else:
+            print(f"  missing   {relative}")
 
     if written:
-        print("\nUpdated " + str(len(written)) + " kit-owned file(s). Review with git diff; commit only when "
+        print("\nWrote " + str(len(written)) + " file(s). Review with git diff; commit only when "
               "the owner says to. If a script in .devcontainer/ changed, rebuild the devcontainer, wait, then "
               "run .devcontainer/check-dependencies.sh.")
     elif pending:
-        print("\nRun again with --apply to refresh the kit-owned files above (review the diffs first).")
+        print("\nRun again with --apply to refresh the files above (review the diffs first).")
     else:
-        print("\nKit-owned files are current.")
+        print("\nKit-owned files and records are current.")
     return 1 if pending and not known.apply else 0
 
 

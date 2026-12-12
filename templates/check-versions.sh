@@ -15,6 +15,13 @@ set -euo pipefail
 versions_file="$(dirname "$0")/versions.json"
 behind=0
 
+# Without the file every pin reads as empty and the check would pass having checked
+# nothing, so a missing file is a failure.
+if [ ! -f "$versions_file" ]; then
+  echo "Missing $versions_file. Run script/update-devcontainer --apply from the kit to create it." >&2
+  exit 1
+fi
+
 newest_supported() { # product -> "cycle latest" of the newest supported release
   curl -fsS "https://endoflife.date/api/$1.json" |
     jq -r --arg today "$(date -u +%F)" \

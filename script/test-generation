@@ -112,6 +112,23 @@ def check_update_is_repeatable(scratch):
     if run(update, "--apply").returncode != 0:
         raise AssertionError("A second --apply must change nothing")
 
+    # A project without versions.json (deliverd before this fix) must be repaired, and
+    # its check must fail loudly meanwhile instead of passing having checked nothing.
+    versions_file = project / ".devcontainer" / "versions.json"
+    original = versions_file.read_text()
+    versions_file.unlink()
+    check = subprocess.run(["bash", str(project / ".devcontainer" / "check-versions.sh")],
+                           text=True, capture_output=True)
+    if check.returncode == 0 or "Missing" not in check.stderr:
+        raise AssertionError("check-versions.sh must fail when versions.json is missing")
+    if run(update).returncode != 1 or versions_file.exists():
+        raise AssertionError("A missing versions.json must be reported without writing")
+    if run(update, "--apply").returncode != 0 or versions_file.read_text() != original:
+        raise AssertionError("--apply must create a missing versions.json")
+    versions_file.write_text('{"holds": {"node": "kept"}}\n')
+    if run(update, "--apply").returncode != 0 or "kept" not in versions_file.read_text():
+        raise AssertionError("An existing versions.json must never be rewritten")
+
 
 def main():
     versions = GENERATOR.lookup_versions(lighthouse=True)
