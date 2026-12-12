@@ -31,6 +31,10 @@ KIT_OWNED_FILES = (
     ".github/workflows/lighthouse-sandbox-review.yml",
 )
 RECORD_FILES = (".devcontainer/kit.json", ".devcontainer/versions.json")
+# A starting point the project is expected to extend with its own tools. An update
+# creates it when missing (the AGENTS.md rules name it, so it must exist) and
+# otherwise only compares it.
+STARTER_FILES = (".devcontainer/check-dependencies.sh",)
 
 def load_stacks(names):
     stacks, seen = {}, []

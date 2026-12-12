@@ -13,7 +13,8 @@ It rebuilds a fresh reference in memory from the settings in
     written, because projects customize them. The reference has the newest
     versions, so version differences show up there too. A person or an AI merges
     what applies; --show-project-diffs prints the diffs.
-  * kit.json and versions.json: created when missing, never rewritten.
+  * kit.json, versions.json and check-dependencies.sh: created when missing, never
+    rewritten (the last is a starting point; add the project's own tools to it).
   * AGENTS.md: --apply adds the devcontainer rules if they are missing.
 
 A project generated before kit.json existed has none: pass the same options you
@@ -109,7 +110,8 @@ def main():
             continue
         target = project / relative
         if not target.exists():
-            print(f"  missing   {relative}")
+            if relative not in GENERATOR.STARTER_FILES:  # starters are reported below
+                print(f"  missing   {relative}")
         elif target.read_text() == reference[relative]:
             print(f"  same      {relative}")
         else:
@@ -122,10 +124,11 @@ def main():
     print("\nAGENTS.md devcontainer rules: " +
           ("added" if rules_missing and known.apply else "missing (--apply adds them)" if rules_missing else "present"))
 
-    # Records are written only when missing, never rewritten: versions.json holds the
-    # project's own pins and holds. A missing one would make check-versions.sh fail.
-    print("\nRecords (created when missing, never rewritten):")
-    for relative in GENERATOR.RECORD_FILES:
+    # Written only when missing, never rewritten: versions.json holds the project's own
+    # pins and holds (missing, check-versions.sh fails), and check-dependencies.sh is
+    # named by the AGENTS.md rules, so it must exist.
+    print("\nCreated when missing, never rewritten:")
+    for relative in GENERATOR.RECORD_FILES + GENERATOR.STARTER_FILES:
         target = project / relative
         if target.exists():
             print(f"  present   {relative}")
@@ -133,8 +136,12 @@ def main():
         pending.append(relative)
         if known.apply:
             target.write_text(reference[relative])
+            if relative.endswith(".sh"):
+                target.chmod(0o755)
             written.append(relative)
             print(f"  created   {relative}")
+            if relative in GENERATOR.STARTER_FILES:
+                print("            A starting point from the kit's stacks. Add this project's own tools.")
             if relative.endswith("versions.json"):
                 print("            These pins are the newest releases. Check they match what the project runs.")
         else:

@@ -95,7 +95,8 @@ the update rebuilds a fresh reference from them. Files that are verbatim copies 
 `templates/` (the Claude and shared-config scripts, `check-versions.sh`, the
 scheduled workflows) are **kit-owned**: `--apply` rewrites them after showing the
 diff. Everything else (`devcontainer.json`, `Dockerfile`, `check-dependencies.sh`,
-`dependabot.yml`) is **project-owned**: it is only compared, never written, so a
+`dependabot.yml`) is **project-owned**: it is only compared, never written (except that a missing
+`check-dependencies.sh`, `versions.json` or `kit.json` is created), so a
 person or AI merges what applies (`--show-project-diffs` prints the diffs). A
 project made before `kit.json` existed passes its original options once, for
 example `--stacks go,web --name myapp --apply`. The exit status is 1 while kit-owned

@@ -125,6 +125,17 @@ def check_update_is_repeatable(scratch):
         raise AssertionError("A missing versions.json must be reported without writing")
     if run(update, "--apply").returncode != 0 or versions_file.read_text() != original:
         raise AssertionError("--apply must create a missing versions.json")
+    # check-dependencies.sh is a starter: created when missing, never rewritten once the
+    # project adds its own tools.
+    starter = project / ".devcontainer" / "check-dependencies.sh"
+    starter.unlink()
+    if run(update).returncode != 1 or starter.exists():
+        raise AssertionError("A missing check-dependencies.sh must be reported without writing")
+    if run(update, "--apply").returncode != 0 or not starter.exists() or not starter.stat().st_mode & 0o100:
+        raise AssertionError("--apply must create an executable check-dependencies.sh")
+    starter.write_text(starter.read_text() + "show_version 'mine' true\n")
+    if run(update, "--apply").returncode != 0 or "'mine'" not in starter.read_text():
+        raise AssertionError("A customized check-dependencies.sh must never be rewritten")
     versions_file.write_text('{"holds": {"node": "kept"}}\n')
     if run(update, "--apply").returncode != 0 or "kept" not in versions_file.read_text():
         raise AssertionError("An existing versions.json must never be rewritten")
