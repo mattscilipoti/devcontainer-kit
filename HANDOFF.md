@@ -54,9 +54,14 @@ the project needs to keep it.
   github.com; the choice is recorded in `kit.json`. With `gh`, the generated
   devcontainer also bind-mounts `~/.gh-devcontainers/<project>` (created `700` by
   `create-host-claude-folders.sh`) at `~/.config/gh`, so one `gh auth login` per
-  project survives rebuilds; see README for the PAT permissions. Not yet tried in a
-  real rebuild: after a rebuild, `gh auth login --with-token`, rebuild again, and
-  confirm `check-dependencies.sh` says "signed in". About 17 of the 27 local projects with a devcontainer have a
+  project survives rebuilds; see README for the PAT permissions. **Checked on
+  squirrel-tracks** (`~/develop/clients/GreatEnough/squirrel_tracks`, migrated from a
+  Docker volume): the `gh` sign-in and the restored Claude chats both survived a
+  rebuild, `check-dependencies.sh` passed, and the weekly scheduled checks ran on
+  GitHub and passed. The kit project name there is `squirrel-tracks` (hyphen), not
+  the folder name. A restored `skills/synced` folder (from claude.ai) makes
+  `link-shared-ai-config.sh` print "Keeping existing .../skills"; that is harmless
+  while `~/.ai-shared/skills` is empty. About 17 of the 27 local projects with a devcontainer have a
   GitHub remote and 16 of them have no `gh` yet; none has been changed, since each
   needs its `devcontainer.json` edited and a rebuild.
 - **Open:** push the kit and deliverd (ask first; the push starts deliverd's weekly
