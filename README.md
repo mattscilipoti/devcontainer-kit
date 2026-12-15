@@ -86,8 +86,20 @@ can revisit this workaround. It runs without AI after the workflow is pushed.
 
 The `gh` CLI is added as a standard Feature when a git remote of the project is on
 github.com (`--github-cli auto`, the default); use `yes` or `no` to override, for
-example for an SSH alias the check cannot see. It installs `gh` but does not sign
-it in.
+example for an SSH alias the check cannot see. It installs `gh`; you sign in once
+per project, and the sign-in survives rebuilds because `~/.config/gh` is a bind
+mount of the host folder `~/.gh-devcontainers/<project>/` (owner-only; it holds the
+token in plaintext, readable by anything in the container, including the AI).
+
+**`gh` sign-in.** Create a fine-grained personal access token at
+github.com/settings/personal-access-tokens, with **only this repository** selected,
+the shortest expiry you can live with, and these repository permissions:
+Metadata: read (automatic), Contents: read and write, Pull requests: read and write,
+Issues: read and write, Actions: read. Add Workflows: read and write only if the AI
+should edit `.github/workflows`. Leave everything else off. Then, inside the
+container: `gh auth login --with-token < token-file`, or paste it when prompted
+by `gh auth login`. `gh api` calls for repository settings (PROMPT.md step 8) need
+Administration, so do those from your own host login instead.
 
 ## Update an existing project
 

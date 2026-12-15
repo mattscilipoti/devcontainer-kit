@@ -215,6 +215,12 @@ def check_github_cli_detection(scratch):
         config = json.loads((project / ".devcontainer" / "devcontainer.json").read_text())
         checks = (project / ".devcontainer" / "check-dependencies.sh").read_text()
         record = json.loads((project / ".devcontainer" / "kit.json").read_text())
+        folder = (project / ".devcontainer" / "create-host-claude-folders.sh").read_text()
+        mounted = any(".gh-devcontainers/gh-check," in m for m in config["mounts"])
+        if mounted != (".gh-devcontainers/gh-check" in folder) or "@@" in folder:
+            raise AssertionError(f"gh mount and host folder creation must appear together in {project.name}")
+        if mounted != (record["github_cli"] == "yes"):
+            raise AssertionError(f"gh mount must follow the gh CLI in {project.name}")
         return "ghcr.io/devcontainers/features/github-cli:1" in config["features"], "gh --version" in checks, record["github_cli"]
 
     github = repo("gen-github", "git@github.com:me/app.git")

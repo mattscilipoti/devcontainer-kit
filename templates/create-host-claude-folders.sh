@@ -9,6 +9,9 @@ project_folder="$root/@@NAME@@"
 shared_folder="$HOME/.ai-shared"
 
 mkdir -p "$project_folder" "$shared_folder"
+# Holds the gh token (plaintext, as in any container), so owner-only. Present only
+# when the project has the gh CLI.
+@@GITHUB_CLI_FOLDER@@
 
 [ -f "$project_folder/README.md" ] ||
   cp .devcontainer/claude-config-README.md "$project_folder/README.md"

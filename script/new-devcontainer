@@ -132,6 +132,10 @@ def devcontainer_json(args, merged):
         "postCreateCommand": post,
         "customizations": {"vscode": {"extensions": merged["extensions"] + ["Anthropic.claude-code"]}},
     }
+    if args.github_cli == "yes":
+        # gh keeps its token in this folder when there is no keyring (true in a container),
+        # so a host folder per project lets one `gh auth login` survive rebuilds.
+        config["mounts"].append(f"source=${{localEnv:HOME}}/.gh-devcontainers/{name},target=/home/vscode/.config/gh,type=bind")
     if merged["on_create"]:
         config["onCreateCommand"] = merged["on_create"]
     if args.lighthouse:
@@ -156,6 +160,10 @@ def check_dependencies(merged):
              "show_version() {", "  printf '==> %-28s' \"$1\"", "  shift", "  \"$@\" 2>&1 | sed -n '1p'", "}", ""]
     for check in merged["checks"] + ["git --version", "jq --version"]:
         lines.append(f"show_version '{check.split()[0]}' {check}")
+    if "gh --version" in merged["checks"]:
+        # Only a hint: being signed out is normal until the first `gh auth login`.
+        lines += ["", "gh auth status >/dev/null 2>&1 && echo '==> gh                          signed in' ||",
+                  "  echo '==> gh                          not signed in; run: gh auth login --with-token (fine-grained PAT, see README)'"]
     lines += ["", "printf '\\nAll dependency checks passed.\\n'"]
     return "\n".join(lines) + "\n"
 
@@ -220,8 +228,10 @@ def planned_files(args, merged, values, stack_names):
         ".devcontainer/kit.json": json.dumps(kit_settings(args, stack_names), indent=2) + "\n",
         ".github/dependabot.yml": dependabot(merged),
     }
+    gh_folder = (f'mkdir -p -m 700 "$HOME/.gh-devcontainers/{args.name}"' if args.github_cli == "yes" else "")
     for name in ("create-host-claude-folders.sh", "link-shared-ai-config.sh", "check-versions.sh"):
-        files[f".devcontainer/{name}"] = (KIT / "templates" / name).read_text().replace("@@NAME@@", args.name)
+        files[f".devcontainer/{name}"] = ((KIT / "templates" / name).read_text()
+                                          .replace("@@NAME@@", args.name).replace("@@GITHUB_CLI_FOLDER@@", gh_folder))
     for name in ("claude-config-README.md",):
         files[f".devcontainer/{name}"] = (KIT / "templates" / name).read_text()
     files[".github/workflows/scheduled-checks.yml"] = (KIT / "templates" / "scheduled-checks.yml").read_text()
