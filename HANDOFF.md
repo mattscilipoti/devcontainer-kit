@@ -273,8 +273,62 @@ clone or an owner-provided copy.
 4. After approval, make the agreed changes without overwriting unrelated project
    files. Preserve existing project-specific checks and CI, and merge applicable
    kit changes rather than replacing configuration blindly.
-5. After a dependency or devcontainer change, tell the owner to rebuild and
-   **wait**. Once rebuilt, run the project's `check-dependencies.sh` inside the
-   container, then the agreed project tests. Fix failures in configuration and
-   repeat the rebuild-and-check cycle. Ask before pushing or changing GitHub
-   settings.
+5. **Before the rebuild: find the old Claude state.** A project that already runs
+   Claude Code has sign-in, chat history and memory in `~/.claude` (with
+   `CLAUDE_CONFIG_DIR` set, `.claude.json` is in there too). The kit moves that to
+   the host folder `~/.claude-devcontainers/<name>/`, which starts empty, so the old
+   state has to be copied in after the rebuild. Skip this step only if the owner
+   says there are no sessions worth keeping. Read `devcontainer.json` to see which
+   case applies, and print any host commands for the owner to run **on the host**
+   (you cannot reach it from the container):
+   - **Named volume** at `~/.claude` (often named with `${devcontainerId}`). The
+     rebuild removes the container but not the volume, and nothing writes to it
+     after the rebuild, so there is no need to copy it first and no risk of a
+     half-written `.claude.json`. Only record which volume it is, read-only:
+     `docker volume ls | grep -i claude`. With several, pick the one whose
+     `projects/` holds a directory named after this project's path, such as
+     `-workspaces-<folder>`:
+     `docker run --rm -v <vol>:/v:ro alpine ls /v/projects`.
+     Write the volume name down, and tell the owner **not** to run
+     `docker volume rm` or `docker volume prune` until step 7 passes: after the
+     rebuild the old volume is unused, which is what a prune removes.
+   - **Nothing mounted** (state lives only in the running container). A rebuild
+     deletes it, so this is the last chance. With Claude idle, copy it out first:
+     `docker cp <container>:/home/vscode/.claude/. ~/claude-backup-<name>/`, and
+     check that `projects/` and `.claude.json` are there. Step 7 restores from this
+     folder instead of a volume.
+   - If the new config changes `workspaceFolder` or the folder name, Claude keys
+     history by the workspace path (`-workspaces-<folder>`); note the old and new
+     names for step 7.
+6. After a dependency or devcontainer change, tell the owner to rebuild and
+   **wait**. Tell them **not to open Claude in the rebuilt container yet**, because
+   signing in would put new files in the empty folder. Once rebuilt, run the
+   project's `check-dependencies.sh` inside the container, then the agreed project
+   tests. Fix failures in configuration and repeat the rebuild-and-check cycle. Ask
+   before pushing or changing GitHub settings.
+7. **After the rebuild: restore the Claude state.** On the host, with no Claude
+   session open in this project, copy the old state into the new folder. It stops
+   if the folder is not empty:
+
+   ```bash
+   set -euo pipefail
+   dest=~/.claude-devcontainers/<name>
+   mkdir -p -m 700 "$dest"
+   [ -z "$(ls -A "$dest")" ] || { echo "$dest is not empty; stop and ask"; exit 1; }
+   # Volume case: a read-only copy, so the old volume stays as a fallback.
+   docker run --rm -v <vol>:/v:ro -v "$dest":/out alpine cp -a /v/. /out/
+   # Container-only case instead: cp -a ~/claude-backup-<name>/. "$dest"/
+   ```
+
+   If the workspace-path name changed (step 5), rename that directory under
+   `"$dest/projects/"` to the new name. Then, in the container, `claude` should
+   still be signed in, `ls ~/.claude/projects` should list the project, and
+   `/resume` should show the old chats. If not, do not rebuild again: check that
+   the mount target is `~/.claude`, that `CLAUDE_CONFIG_DIR` matches it, that the
+   host folder is not empty, and the workspace-path directory name. The old
+   volume (or backup folder) is still intact, so empty `"$dest"` and copy again.
+   When the owner confirms the chats are back, they may remove the old volume
+   (`docker volume rm <vol>`) or backup folder; you do not.
+   The same kit-owned folders also hold the project's `gh` sign-in
+   (`~/.gh-devcontainers/<name>/`); it has no earlier state to move, so run
+   `gh auth login --with-token` once, rebuild, and confirm it persists.
